@@ -195,14 +195,12 @@ fetch_sdk() {
     echo "recorder SDK manifest does not match the requested version" >&2
     exit 1
   fi
-  for library in avcodec avdevice avfilter avformat avutil swresample swscale x264; do
-    [[ -f "${stage}/lib/lib${library}.a" ]] || {
-      echo "recorder SDK archive is missing lib${library}.a" >&2
-      exit 1
-    }
-  done
-  [[ -d "${stage}/include/libavcodec" ]] || {
-    echo "recorder SDK archive is missing FFmpeg headers" >&2
+  [[ -f "${stage}/lib/librecord.a" ]] || {
+    echo "recorder SDK archive is missing librecord.a" >&2
+    exit 1
+  }
+  [[ -f "${stage}/include/record_ffi.h" ]] || {
+    echo "recorder SDK archive is missing record_ffi.h" >&2
     exit 1
   }
 
@@ -225,10 +223,99 @@ install_licenses() {
   [[ ! -f "${source_root}/x264/COPYING" ]] || cp "${source_root}/x264/COPYING" "${prefix}/share/licenses/x264/"
 }
 
+archive_path() {
+  local library="$1" path
+  path="$(${CC:-gcc} -print-file-name="lib${library}.a")"
+  [[ "${path}" != "lib${library}.a" && -f "${path}" ]] || return 1
+  printf '%s\n' "${path}"
+}
+
+mri_path() {
+  local platform="$1" path="$2"
+  if [[ "${platform}" == windows ]] && command -v cygpath > /dev/null 2>&1; then
+    cygpath -m "${path}"
+  else
+    printf '%s\n' "${path}"
+  fi
+}
+
+build_record_archive() {
+  local platform="$1" prefix="$2" build_dir source_dir cc ar ranlib
+  prefix="$(cd "${prefix}" && pwd)"
+  source_dir="${ROOT}/record"
+  build_dir="${prefix}/.record-build"
+  cc="${CC:-gcc}"
+  ar="${AR:-ar}"
+  ranlib="${RANLIB:-ranlib}"
+  rm -rf "${build_dir}"
+  mkdir -p "${build_dir}" "${prefix}/include" "${prefix}/lib"
+
+  local -a platform_cflags=()
+  if [[ "${platform}" == linux ]]; then
+    platform_cflags+=($(pkg-config --cflags xcb xcb-shm xcb-shape xcb-xfixes))
+  fi
+  "${cc}" -std=c11 -O2 -DNDEBUG -fPIC -Wall -Wextra -Werror \
+    -I"${prefix}/include" -I"${source_dir}" "${platform_cflags[@]}" \
+    -c "${source_dir}/record_ffi.c" -o "${build_dir}/record_ffi.o"
+
+  local -a archives=(
+    "${prefix}/lib/libavdevice.a"
+    "${prefix}/lib/libavfilter.a"
+    "${prefix}/lib/libavformat.a"
+    "${prefix}/lib/libavcodec.a"
+    "${prefix}/lib/libswresample.a"
+    "${prefix}/lib/libswscale.a"
+    "${prefix}/lib/libavutil.a"
+    "${prefix}/lib/libx264.a"
+  )
+  if [[ "${platform}" == linux ]]; then
+    local flag library path
+    declare -A added_archives=()
+    for flag in $(pkg-config --static --libs-only-l xcb xcb-shm xcb-shape xcb-xfixes); do
+      [[ "${flag}" == -l* ]] || continue
+      library="${flag#-l}"
+      [[ -z "${added_archives[${library}]+x}" ]] || continue
+      added_archives["${library}"]=1
+      path="$(archive_path "${library}")" || {
+        echo "static XCB dependency lib${library}.a is required" >&2
+        exit 1
+      }
+      archives+=("${path}")
+    done
+  fi
+
+  local output="${prefix}/lib/librecord.a" mri="${build_dir}/record.mri" archive
+  {
+    printf 'CREATE %s\n' "$(mri_path "${platform}" "${output}")"
+    printf 'ADDMOD %s\n' "$(mri_path "${platform}" "${build_dir}/record_ffi.o")"
+    for archive in "${archives[@]}"; do
+      [[ -f "${archive}" ]] || {
+        echo "missing recorder archive: ${archive}" >&2
+        exit 1
+      }
+      printf 'ADDLIB %s\n' "$(mri_path "${platform}" "${archive}")"
+    done
+    printf 'SAVE\nEND\n'
+  } > "${mri}"
+  rm -f "${output}"
+  "${ar}" -M < "${mri}"
+  "${ranlib}" "${output}"
+  local symbol
+  for symbol in cyber_record_abi_version cyber_record_resolve_target \
+    cyber_record_screenshot cyber_record_write_mp4; do
+    "${NM:-nm}" -g --defined-only "${output}" | grep -q " ${symbol}$" || {
+      echo "librecord.a does not export ${symbol}" >&2
+      exit 1
+    }
+  done
+  cp "${source_dir}/record_ffi.h" "${prefix}/include/record_ffi.h"
+  rm -rf "${build_dir}"
+}
+
 build_sdk() {
   local platform="$1" arch="$2" prefix source_root stamp expected
   prefix="$(native_prefix "${platform}" "${arch}")"
-  source_root="${CYBER_RECORD_SOURCE:-${ROOT}/.cache/native/${RECORD_FAMILY}/src}"
+  source_root="${CYBER_RECORD_SOURCE:-${ROOT}/.cache/native/${RECORD_FAMILY}/src/${platform}_${arch}}"
   stamp="${prefix}/.versions"
   expected="family=${RECORD_FAMILY} version=${RECORD_NATIVE_VERSION} stage=source ffmpeg=${FFMPEG_COMMIT} x264=${X264_COMMIT}"
   if [[ -f "${stamp}" ]] && [[ "$(cat "${stamp}")" == "${expected}" ]]; then
@@ -289,6 +376,8 @@ build_sdk() {
     make install
   )
 
+  build_record_archive "${platform}" "${prefix}"
+
   install_licenses "${prefix}" "${source_root}"
   printf '%s' "${expected}" > "${stamp}"
   echo "record native dependencies built at ${prefix}"
@@ -306,11 +395,16 @@ package_sdk() {
     exit 1
   fi
 
-  local static_bytes=0 bytes
-  while IFS= read -r -d '' library; do
-    bytes="$(wc -c < "${library}")"
-    static_bytes=$((static_bytes + bytes))
-  done < <(find "${prefix}/lib" -maxdepth 1 -type f -name '*.a' -print0)
+  local static_bytes
+  [[ -f "${prefix}/lib/librecord.a" ]] || {
+    echo "native dependencies are missing librecord.a" >&2
+    exit 1
+  }
+  [[ -f "${prefix}/include/record_ffi.h" ]] || {
+    echo "native dependencies are missing record_ffi.h" >&2
+    exit 1
+  }
+  static_bytes="$(wc -c < "${prefix}/lib/librecord.a")"
   if ((static_bytes > max_bytes)); then
     echo "recorder static libraries are ${static_bytes} bytes; budget is ${max_bytes}" >&2
     echo "the FFmpeg component allowlist may have regressed" >&2
@@ -322,19 +416,13 @@ package_sdk() {
   stage="${tmp}/sdk"
   printf -v cleanup_cmd 'rm -rf -- %q' "${tmp}"
   trap "${cleanup_cmd}" EXIT
-  mkdir -p "${stage}" "${output_dir}"
-  cp -R "${prefix}/include" "${prefix}/lib" "${stage}/"
+  mkdir -p "${stage}/include" "${stage}/lib" "${output_dir}"
+  cp "${prefix}/include/record_ffi.h" "${stage}/include/record_ffi.h"
+  cp "${prefix}/lib/librecord.a" "${stage}/lib/librecord.a"
   if [[ -d "${prefix}/share/licenses" ]]; then
     mkdir -p "${stage}/share"
     cp -R "${prefix}/share/licenses" "${stage}/share/"
   fi
-  if [[ -d "${stage}/lib/pkgconfig" ]]; then
-    while IFS= read -r -d '' pc; do
-      sed -i.bak 's|^prefix=.*|prefix=${pcfiledir}/../..|' "${pc}"
-      rm -f "${pc}.bak"
-    done < <(find "${stage}/lib/pkgconfig" -type f -name '*.pc' -print0)
-  fi
-
   printf '%s' "${bundle_stamp}" > "${stage}/.versions"
   cat > "${stage}/README.txt" << EOF
 native ${RECORD_FAMILY} SDK ${RECORD_NATIVE_VERSION}
@@ -342,9 +430,9 @@ Target: ${platform}_${arch}
 FFmpeg: ${FFMPEG_TAG} (${FFMPEG_COMMIT})
 x264: ${X264_COMMIT}
 
-This bundle contains size-bounded, feature-minimal static FFmpeg and x264
-development libraries for aiscan recording. OS system libraries remain
-external platform dependencies.
+This bundle contains one size-bounded librecord.a with the record FFI,
+feature-minimal FFmpeg, x264, and Linux XCB dependencies. Only operating-system
+runtime libraries remain external platform dependencies.
 Static library bytes: ${static_bytes}
 EOF
   tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \

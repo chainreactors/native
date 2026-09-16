@@ -95,5 +95,5 @@ jobs:
             gh release create "${RECORD_NATIVE_RELEASE}" dist/native/* \
               --repo "${GITHUB_REPOSITORY}" \
               --title "native ${RECORD_FAMILY} SDK ${RECORD_NATIVE_VERSION}" \
-              --notes "Prebuilt static FFmpeg ${FFMPEG_TAG} and x264 ${X264_COMMIT} SDKs for optional record tool builds. Link through the pkg-config files in the archive."
+              --notes "Prebuilt static record FFI with FFmpeg ${FFMPEG_TAG} and x264 ${X264_COMMIT} for optional record Extension builds. Each target ships one librecord.a and its C header."
           fi

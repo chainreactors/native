@@ -61,20 +61,22 @@ bash .github/native/record.sh package linux amd64 dist/native
 bash .github/native/record.sh env linux amd64
 ```
 
-Supported bundles are `linux-amd64`, `linux-arm64`, and `windows-amd64`. FFmpeg
-and x264 are static, so the distributed executable does not require separate
-FFmpeg/x264 installation. Operating-system libraries remain external
-dependencies: Linux uses glibc and X11/XCB; Windows uses system DLLs. The source
-builder uses an explicit component allowlist (capture input, H.264 encoder, MP4
-muxer, and file output only), and packaging rejects static-library sets larger
-than 16 MiB by default.
+Supported bundles are `linux-amd64`, `linux-arm64`, and `windows-amd64`. Each
+bundle exposes the narrow `record_ffi.h` API and one `librecord.a` containing
+the FFI implementation, FFmpeg, x264, and Linux XCB dependencies. Consumers do
+not need FFmpeg headers or pkg-config. Operating-system runtime libraries remain
+external dependencies. The source builder uses an explicit component allowlist
+(capture input, H.264 encoder, MP4 muxer, and file output only), and packaging
+rejects the merged archive when it exceeds 16 MiB by default.
 
 Environment overrides:
 
 *   `CYBER_RECORD_PREFIX`: SDK install/cache directory.
 *   `CYBER_RECORD_NATIVE_URL`: release or mirror base URL containing the archive and `.sha256` sidecar.
 *   `CYBER_RECORD_OFFLINE=1`: forbid downloads and require an already cached matching SDK.
-*   `CYBER_RECORD_SOURCE`: pinned source checkout directory.
+*   `CYBER_RECORD_SOURCE`: pinned source checkout directory. By default, source
+    checkouts are isolated per target so dependency files cannot leak between
+    Windows and Linux builds.
 *   `CYBER_RECORD_MAX_LIB_BYTES`: static-library size budget (default 16 MiB).
 
 ## macOS CGO cross-build
