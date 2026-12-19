@@ -1,15 +1,6 @@
 name: Rebuild static archives
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - internal/cre2/cre2.cpp
-      - internal/cre2/cre2.h
-      - internal/cre2/cre2_re2_static*.go
-      - scripts/build-static*
-      - .github/native/versions.env
-      - .github/workflows/rebuild-static.yml
   workflow_dispatch:
 
 permissions:

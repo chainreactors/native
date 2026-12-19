@@ -55,9 +55,9 @@ runtime is still selected and linked statically by CGO.
 
 ### CI build and publish
 
-The [rebuild-static.yml](.github/workflows/rebuild-static.yml) workflow
-triggers on changes to `cre2.cpp`, `cre2.h`, `cre2_re2_static*.go`, or
-`scripts/build-static*`. It builds each archive on a matching native CI runner
+The [rebuild-static.yml](.github/workflows/rebuild-static.yml) workflow is
+dispatched manually (`workflow_dispatch`) when publishing a new static RE2 SDK
+version. It builds each archive on a matching native CI runner
 (Ubuntu GCC, Apple Clang, or MSYS2 MinGW GCC), verifies it with
 `go test -tags "re2_cgo re2_static" ./...`, packages a per-platform archive
 with a SHA-256 sidecar, and publishes everything to the `native-re2-*` release

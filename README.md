@@ -153,9 +153,9 @@ directives in `internal/cre2` carry the remaining link flags and, unlike
 | `darwin/arm64` | `darwin_arm64` | Stable |
 | `windows/amd64` | `windows_amd64` | Stable |
 
-Archives are rebuilt by CI ([rebuild-static.yml](.github/workflows/rebuild-static.yml))
-on a native runner per platform whenever `cre2.cpp`, `cre2.h`, `cre2_re2_static*.go`,
-or the build script changes, then published to a versioned release.
+Archives are rebuilt and published to a versioned release by CI
+([rebuild-static.yml](.github/workflows/rebuild-static.yml)) on a native runner
+per platform via `workflow_dispatch`.
 
 On Windows, the archive includes the build-time libstdc++ `std::call_once`
 implementation so it can be consumed across the MinGW GCC 15/16 ABI change.
