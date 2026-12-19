@@ -299,6 +299,16 @@ build_record_archive() {
   } > "${mri}"
   rm -f "${output}"
   "${ar}" -M < "${mri}"
+  if [[ "${platform}" == windows ]]; then
+    # mingw-w64 v13+ headers redirect clock_gettime/nanosleep/ftime to *64
+    # aliases absent in older MinGW-w64 (e.g. GCC 14). On x86_64 Windows
+    # time_t is always 64-bit, so the un-suffixed symbols share the exact ABI.
+    "${OBJCOPY:-objcopy}" \
+      --redefine-sym clock_gettime64=clock_gettime \
+      --redefine-sym nanosleep64=nanosleep \
+      --redefine-sym ftime64=ftime \
+      "${output}"
+  fi
   "${ranlib}" "${output}"
   local symbol
   for symbol in cyber_record_abi_version cyber_record_resolve_target \
